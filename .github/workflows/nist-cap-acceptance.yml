@@ -1,0 +1,41 @@
+name: NIST bounded entry cap acceptance
+on:
+  push:
+    branches: [validation-nist-entry-cap-20261217]
+permissions:
+  contents: read
+concurrency:
+  group: pcc-public-feed-smoke
+  cancel-in-progress: false
+jobs:
+  diagnosis:
+    if: github.repository == 'AdityaSreevatsaK/PCC-Integrations' && github.ref == 'refs/heads/validation-nist-entry-cap-20261217' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - name: Verify exact diagnostic input identities
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() { test "$(git rev-parse "HEAD:$1")" = "$2"; test "$(git hash-object "$1")" = "$2"; }
+          check src/public-intelligence/public-feeds.ts 5eb4a8338adf149947dd4ae9bf6e6d7d54329f016c5da51f45036c5b8518f61b
+          check src/public-intelligence/fixture-adapter.ts 4033b91114912d0867249f7248bd9fa32257045a74e83058aed22277ba54e51b
+          check src/public-intelligence/v2-projection.ts 8425a0da55ccf0a139fac6ab5084c8ae8685d57935ccaf79e323882b0bc48244
+          check tests/public-intelligence/nist-parse-diagnostics.test.mjs 9c1d99c651a12ab8d1e1d75c834381d97c4292b5fedcfa1d81adf7c631627288
+          check scripts/nist-parse-acceptance.mjs 7b1a0a533b9d90cbbe7d2ab0bfee6627749e2804ecc3e0f23cd483aab76e122d
+      - name: Changed-scope diagnostics then one bounded parse request
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$(mktemp -d "${RUNNER_TEMP:?missing runner temp}/pcc-nist-diagnosis.XXXXXX")
+          trap 'rm -rf -- "$state"' EXIT
+          env -i PATH="$PATH" HOME="$state" TMPDIR="$state" CI=true node --experimental-strip-types --disable-warning=ExperimentalWarning --test --test-name-pattern='distinguish XML|observed 40-entry' tests/public-intelligence/nist-parse-diagnostics.test.mjs
+          env -i PATH="$PATH" HOME="$state" TMPDIR="$state" CI=true node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/nist-parse-acceptance.mjs
