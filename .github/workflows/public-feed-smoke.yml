@@ -1,0 +1,38 @@
+name: Bounded public feed connectivity smoke
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pcc-public-feed-smoke
+  cancel-in-progress: false
+jobs:
+  connectivity:
+    if: github.repository == 'AdityaSreevatsaK/PCC-Integrations' && github.ref == 'refs/heads/master' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # reviewed existing main v7.0.1 pin
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # reviewed existing main v7.0.0 pin
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - name: Verify exact reviewed source and smoke inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict <<'SHA256'
+          fb4ebe3dba4d96d451a69f6e6340a81a923eda2517735a0c31d0e9166cc99395  src/public-intelligence/public-feeds.ts
+          cb07906bbcfc4a9d7197aad1b25c8f70cc7f2e7c529d716ec8a3a03792d857b2  src/public-intelligence/fixture-adapter.ts
+          e9540cbd7735dae97ba090711fdc11cd2ea9738ea0b9a2d33f6956484263f527  scripts/public-feed-smoke.mjs
+          SHA256
+      - name: Bounded keyless public connectivity only
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$(mktemp -d "${RUNNER_TEMP:?missing runner temp}/pcc-public-smoke.XXXXXX")
+          trap 'rm -rf -- "$state"' EXIT
+          env -i PATH="$PATH" HOME="$state" TMPDIR="$state" CI=true node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/public-feed-smoke.mjs
