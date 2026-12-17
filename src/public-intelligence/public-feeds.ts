@@ -4,12 +4,15 @@ export const FEEDS = Object.freeze({
  'un-geneva':{url:'https://www.ungeneva.org/news-media/press-releases-list/rss.xml',publisher:'UN Geneva',terms:'https://www.ungeneva.org/en/news-media/rss',kind:'official_release',format:'rss'},
  'arxiv-ai':{url:'https://export.arxiv.org/api/query?search_query=cat%3Acs.AI&sortBy=submittedDate&sortOrder=descending&max_results=4',publisher:'arXiv',terms:'https://info.arxiv.org/help/api/tou.html',kind:'research_preprint',format:'atom'},
  'arxiv-se':{url:'https://export.arxiv.org/api/query?search_query=cat%3Acs.SE&sortBy=submittedDate&sortOrder=descending&max_results=4',publisher:'arXiv',terms:'https://info.arxiv.org/help/api/tou.html',kind:'research_preprint',format:'atom'},
+ 'nist-it':{url:'https://www.nist.gov/news-events/information%20technology/rss.xml',publisher:'National Institute of Standards and Technology (NIST)',terms:'https://www.nist.gov/copyrights-disclaimers',kind:'official_release',format:'rss'},
 } as const);
 export type Source=keyof typeof FEEDS;
 export type PublicHeadline=Readonly<{id:string;source:Source;title:string;category:Category;date:string;dateKind:'published'|'first_submitted';publisher:string;url:string;kind:'official_release'|'research_preprint';observedAt:string}>;
 export type SourcePolicy=Readonly<{source:Source;revision:number;validUntil:string;display:true;store:true;firstPartyMetadataOnly:true;allowFetch:boolean;allowAI:false}>;
 export type SourceBatch=Readonly<{policy:SourcePolicy;observedAt:string;items:readonly PublicHeadline[]}>;
 export const MAX_FEED_BYTES=128*1024, MAX_ITEMS=32;
+// NIST live RSS returned 40 entries; retain original caps for every other source.
+const MAX_NIST_ITEMS=48;
 const enc=new TextEncoder();
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const exact=(v:unknown,keys:readonly string[]):v is Record<string,unknown>=>object(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
@@ -23,15 +26,16 @@ function canonical(s:Source,raw:string):{id:string;url:string}|null{
  try{const u=new URL(raw);if(!['https:','http:'].includes(u.protocol)||u.username||u.password||u.port||u.hash)return null;
  if(s==='arxiv-ai'||s==='arxiv-se'){if(u.hostname!=='arxiv.org'||u.search)return null;const m=/^\/abs\/(\d{4}\.\d{4,5})(?:v\d+)?$/.exec(u.pathname);return m?{id:'arxiv:'+m[1],url:'https://arxiv.org/abs/'+m[1]}:null;}
  if(u.protocol!=='https:')return null;
+ if(s==='nist-it'){if(u.hostname!=='www.nist.gov'||u.search||!/^\/news-events\/news\/\d{4}\/(?:0[1-9]|1[0-2])\/[a-z0-9][a-z0-9-]{0,179}$/.test(u.pathname)||u.href!==raw)return null;return {id:'nist:'+u.pathname,url:u.href};}
  if(s==='pib'){if(!['www.pib.gov.in','pib.gov.in'].includes(u.hostname)||!/^\/(?:PressReleasePage|PressReleseDetailm?|PressReleaseDetail)\.aspx$/i.test(u.pathname))return null;let bad=false;u.searchParams.forEach((_v,k)=>{if(!['PRID','lang','reg'].includes(k))bad=true});const id=u.searchParams.get('PRID');if(bad||u.searchParams.getAll('PRID').length!==1||!id||!/^\d{5,10}$/.test(id))return null;return {id:'pib:'+id,url:'https://www.pib.gov.in/PressReleasePage.aspx?PRID='+id};}
  if(u.hostname!=='www.ungeneva.org'||u.search||!/^\/en\/news-media\/(?:press-release|press-briefing|presentation-of-credentials|meeting-summary)\/\d{4}\/\d{2}\/[a-z0-9-]{1,180}$/.test(u.pathname))return null;return {id:'un:'+u.pathname,url:u.href};
  }catch{return null;}
 }
 // Editorial category is a deterministic heuristic, not political viewpoint classification.
-function classify(s:Source,title:string):Category {if(s==='arxiv-ai')return 'ai_ml';if(s==='arxiv-se')return 'technology';if(s==='un-geneva')return 'international';const t=title.toLowerCase();if(/\b(?:trade|economy|economic|exports?|inflation|banking|investment|gdp)\b/.test(t))return 'economy';if(/\b(?:delimitation|parliament|election|diplomacy|bilateral|geopolitics|foreign affairs)\b/.test(t))return 'politics';if(/\b(?:artificial intelligence|machine learning)\b/.test(t))return 'ai_ml';if(/\b(?:software|digital|technology|cyber|telecom)\b/.test(t))return 'technology';return 'national';}
+function classify(s:Source,title:string):Category {if(s==='arxiv-ai')return 'ai_ml';if(s==='arxiv-se')return 'technology';if(s==='un-geneva')return 'international';if(s==='nist-it')return /\b(?:artificial intelligence|machine learning|super intelligence|agentic ai|generative ai|ai)\b/i.test(title)?'ai_ml':'technology';const t=title.toLowerCase();if(/\b(?:trade|economy|economic|exports?|inflation|banking|investment|gdp)\b/.test(t))return 'economy';if(/\b(?:delimitation|parliament|election|diplomacy|bilateral|geopolitics|foreign affairs)\b/.test(t))return 'politics';if(/\b(?:artificial intelligence|machine learning)\b/.test(t))return 'ai_ml';if(/\b(?:software|digital|technology|cyber|telecom)\b/.test(t))return 'technology';return 'national';}
 function normalize(s:Source,title:unknown,url:unknown,date:unknown,observedAt:string):PublicHeadline|null{
  if(!plain(title,300)||!plain(url,512)||!civil(date)||date>localDay(observedAt))return null;
- const c=canonical(s,url);if(!c)return null;return {...c,source:s,title,category:classify(s,title),date,dateKind:s.startsWith('arxiv')?'first_submitted':'published',publisher:FEEDS[s].publisher,kind:FEEDS[s].kind,observedAt};
+ const c=canonical(s,url);if(!c||(s==='nist-it'&&new URL(c.url).pathname.slice(18,25).replace('/','-')!==date.slice(0,7)))return null;return {...c,source:s,title,category:classify(s,title),date,dateKind:s.startsWith('arxiv')?'first_submitted':'published',publisher:FEEDS[s].publisher,kind:FEEDS[s].kind,observedAt};
 }
 // Bounded XML subset: reject DTD/entities/PIs except initial XML declaration, require
 // balanced tags, unique attributes, no unknown entities, bounded depth/nodes. No DOM or external parser.
@@ -53,16 +57,30 @@ const local=(x:X)=>x.name.split(':').at(-1);
 function one(x:X,k:string):X{const a=x.children.filter(y=>local(y)===k);if(a.length!==1)throw Error('field');return a[0]!;}
 function leaf(x:X,k:string):string {const a=one(x,k);if(a.children.length)throw Error('markup');return a.text.replace(/\s+/g,' ').trim();}
 function dateFrom(s:string,atom:boolean):string|null{if(atom){if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(s)||!civil(s.slice(0,10))||!Number.isFinite(Date.parse(s)))return null;return s.slice(0,10);}if(!/^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} (?:GMT|UTC|[+-]\d{4})$/.test(s)||!Number.isFinite(Date.parse(s)))return null;const parts=s.split(' ');const month=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].indexOf(parts[2]!)+1;const d=`${parts[3]}-${String(month).padStart(2,'0')}-${parts[1]!.padStart(2,'0')}`;return civil(d)&&new Date(d+'T00:00:00Z').toUTCString().startsWith(parts[0]!)?d:null;}
-export function importFeed(s:Source,raw:string,p:SourcePolicy,observedAt:string,now:string,verifiedFirstParty:(url:string)=>boolean):SourceBatch|null{
- if(!source(s)||!policy(p,s,now)||!instant(observedAt)||observedAt>now)return null;
- try{const root=xml(raw),atom=FEEDS[s].format==='atom';if(atom?(root.name!=='feed'||root.attrs.xmlns!=='http://www.w3.org/2005/Atom'):(root.name!=='rss'||root.attrs.version!=='2.0'))return null;const entries=(atom?root:one(root,'channel')).children.filter(x=>local(x)===(atom?'entry':'item'));if(entries.length>MAX_ITEMS)return null;const items:PublicHeadline[]=[];
- for(const e of entries){const title=leaf(e,'title'),url=leaf(e,atom?'id':'link'),date=dateFrom(leaf(e,atom?'published':'pubDate'),atom);const item=normalize(s,title,url,date,observedAt);if(!item||!verifiedFirstParty(item.url))continue;if(atom){const required=s==='arxiv-ai'?'cs.AI':'cs.SE';if(!e.children.some(x=>local(x)==='category'&&x.attrs.term===required))continue;}const prior=items.find(x=>x.id===item.id);if(prior&&JSON.stringify(prior)!==JSON.stringify(item))return null;if(!prior)items.push(item);}
- if(!items.length)return null;return {policy:{...p},observedAt,items:items.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id)).slice(0,4)};
- }catch{return null;}
+// Optional bounded diagnostics report only fixed outcomes and aggregate counts, never XML, URLs or exception text.
+export type FeedDiagnostic=Readonly<{stage:'transport';outcome:'policy_or_abort'|'unexpected_response'|'rate_limited'|'declared_cap'|'stream_cap'|'body_complete'|'transport_failure'|'stream_failure'|'utf8_failure';decodedBytes:number}>|Readonly<{stage:'parse';outcome:'policy_denied'|'xml_structure'|'root_format'|'channel_fields'|'entry_cap'|'item_fields'|'provenance_failure'|'duplicate_conflict'|'no_eligible_items'|'accepted';entries:number;invalidMetadata:number;provenanceDenied:number;eligible:number}>;
+type FeedObserver=(event:FeedDiagnostic)=>void;
+function observeFeed(observer:FeedObserver|undefined,event:FeedDiagnostic){try{observer?.(Object.freeze(event));}catch{/* diagnostics cannot change acceptance */}}
+export function importFeed(s:Source,raw:string,p:SourcePolicy,observedAt:string,now:string,verifiedFirstParty:(url:string)=>boolean,observer?:FeedObserver):SourceBatch|null{
+ let entries=0,invalidMetadata=0,provenanceDenied=0,eligible=0;
+ type Outcome=Extract<FeedDiagnostic,{stage:'parse'}>['outcome'];
+ let phase:Outcome='xml_structure';
+ const finish=(outcome:Outcome,batch:SourceBatch|null=null)=>{observeFeed(observer,{stage:'parse',outcome,entries,invalidMetadata,provenanceDenied,eligible});return batch;};
+ if(!source(s)||!policy(p,s,now)||!instant(observedAt)||observedAt>now)return finish('policy_denied');
+ try{const root=xml(raw),atom=FEEDS[s].format==='atom';if(atom?(root.name!=='feed'||root.attrs.xmlns!=='http://www.w3.org/2005/Atom'):(root.name!=='rss'||root.attrs.version!=='2.0'))return finish('root_format');phase='channel_fields';const records=(atom?root:one(root,'channel')).children.filter(x=>local(x)===(atom?'entry':'item'));entries=records.length;if(entries>(s==='nist-it'?MAX_NIST_ITEMS:MAX_ITEMS))return finish('entry_cap');const items:PublicHeadline[]=[];
+ for(const e of records){phase='item_fields';const title=leaf(e,'title'),url=leaf(e,atom?'id':'link'),date=dateFrom(leaf(e,atom?'published':'pubDate'),atom);const item=normalize(s,title,url,date,observedAt);if(!item){invalidMetadata++;continue;}phase='provenance_failure';if(!verifiedFirstParty(item.url)){provenanceDenied++;continue;}if(atom){const required=s==='arxiv-ai'?'cs.AI':'cs.SE';if(!e.children.some(x=>local(x)==='category'&&x.attrs.term===required)){invalidMetadata++;continue;}}const prior=items.find(x=>x.id===item.id);if(prior&&JSON.stringify(prior)!==JSON.stringify(item))return finish('duplicate_conflict');if(!prior){items.push(item);eligible=items.length;}}
+ if(!items.length)return finish('no_eligible_items');return finish('accepted',{policy:{...p},observedAt,items:items.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id)).slice(0,4)});
+ }catch{return finish(phase);}
 }
 // One bounded request; caller is the authorised scheduler, not user supplied URL.
-export async function fetchFeed(s:Source,p:SourcePolicy,now:string,signal:AbortSignal,fetcher:typeof fetch,firstParty:(url:string)=>boolean):Promise<SourceBatch|null>{
- if(!source(s)||!policy(p,s,now,true)||signal.aborted)return null;const url=FEEDS[s].url;try{const response=await fetcher(url,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',headers:{Accept:'application/atom+xml, application/rss+xml, application/xml, text/xml'},signal});if(!response.ok||response.redirected||response.url!==url||!response.body||!/^\s*(?:application\/(?:atom\+xml|rss\+xml|xml)|text\/xml)(?:\s*;|\s*$)/i.test(response.headers.get('Content-Type')??''))return null;const length=response.headers.get('Content-Length');if(length!==null&&(!/^\d+$/.test(length)||Number(length)>MAX_FEED_BYTES))return null;const reader=response.body.getReader();try{const decoder=new TextDecoder('utf-8',{fatal:true});let raw='',n=0;for(;;){if(signal.aborted)return null;const chunk=await reader.read();if(chunk.done)break;n+=chunk.value.length;if(n>MAX_FEED_BYTES)return null;raw+=decoder.decode(chunk.value,{stream:true});}raw+=decoder.decode();if(signal.aborted)return null;return importFeed(s,raw,p,now,now,firstParty);}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}}catch{return null;}
+export async function fetchFeed(s:Source,p:SourcePolicy,now:string,signal:AbortSignal,fetcher:typeof fetch,firstParty:(url:string)=>boolean,observer?:FeedObserver):Promise<SourceBatch|null>{
+ let n=0,phase:'transport_failure'|'stream_failure'|'utf8_failure'='transport_failure';
+ const report=(outcome:Extract<FeedDiagnostic,{stage:'transport'}>['outcome'])=>observeFeed(observer,{stage:'transport',outcome,decodedBytes:Math.min(n,MAX_FEED_BYTES)});
+ if(!source(s)||!policy(p,s,now,true)||signal.aborted){report('policy_or_abort');return null;}const url=FEEDS[s].url;
+ try{const response=await fetcher(url,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',headers:{Accept:'application/atom+xml, application/rss+xml, application/xml, text/xml'},signal});
+ if(!response.ok||response.redirected||response.url!==url||!response.body||!/^\s*(?:application\/(?:atom\+xml|rss\+xml|xml)|text\/xml)(?:\s*;|\s*$)/i.test(response.headers.get('Content-Type')??'')){report(response.status===429?'rate_limited':'unexpected_response');return null;}
+ const length=response.headers.get('Content-Length');if(length!==null&&(!/^\d+$/.test(length)||Number(length)>MAX_FEED_BYTES)){report('declared_cap');return null;}
+ phase='stream_failure';const reader=response.body.getReader();try{const decoder=new TextDecoder('utf-8',{fatal:true});let raw='';for(;;){if(signal.aborted){report('policy_or_abort');return null;}phase='stream_failure';const chunk=await reader.read();if(chunk.done)break;n+=chunk.value.length;if(n>MAX_FEED_BYTES){report('stream_cap');return null;}phase='utf8_failure';raw+=decoder.decode(chunk.value,{stream:true});}phase='utf8_failure';raw+=decoder.decode();if(signal.aborted){report('policy_or_abort');return null;}report('body_complete');return importFeed(s,raw,p,now,now,firstParty,observer);}finally{await reader.cancel().catch(()=>{});reader.releaseLock();}}catch{report(signal.aborted?'policy_or_abort':phase);return null;}
 }
 // Manual verification of actual public pages; no representation that they were fetched by the feed parser.
 export function importRecordedPublic(s:Source,rows:unknown,p:SourcePolicy,observedAt:string,now:string):SourceBatch|null{
@@ -89,9 +107,9 @@ export interface OptionalPublicSummariser {summarise(input:readonly Readonly<{so
 // Existing shared guard must atomically verify current scope/policy/epochs, fence,
 // lease, deadline, independent admitted prior digest, retention and durable history.
 export type RefreshCandidate=Readonly<{source:Source;policyRevision:number;expectedPriorDigest:string|null;snapshotJson:string;candidateDigest:string;observedAt:string}>;
-export async function preparePublicRefresh(s:Source,p:SourcePolicy,expectedPriorDigest:string|null,clock:()=>number,signal:AbortSignal,fetcher:typeof fetch,firstParty:(url:string)=>boolean):Promise<RefreshCandidate|null>{
+export async function preparePublicRefresh(s:Source,p:SourcePolicy,expectedPriorDigest:string|null,clock:()=>number,signal:AbortSignal,fetcher:typeof fetch,firstParty:(url:string)=>boolean,observer?:FeedObserver):Promise<RefreshCandidate|null>{
  if(expectedPriorDigest!==null&&!/^[a-f0-9]{64}$/.test(expectedPriorDigest))return null;
- try{const start=clock(),now=new Date(start).toISOString();if(!Number.isSafeInteger(start)||start<0||signal.aborted)return null;const batch=await fetchFeed(s,p,now,signal,fetcher,firstParty);const end=clock();if(!batch||signal.aborted||!Number.isSafeInteger(end)||end<start||!policy(p,s,new Date(end).toISOString(),true)||localDay(now)!==localDay(new Date(end).toISOString()))return null;
+ try{const start=clock(),now=new Date(start).toISOString();if(!Number.isSafeInteger(start)||start<0||signal.aborted)return null;const batch=await fetchFeed(s,p,now,signal,fetcher,firstParty,observer);const end=clock();if(!batch||signal.aborted||!Number.isSafeInteger(end)||end<start||!policy(p,s,new Date(end).toISOString(),true)||localDay(now)!==localDay(new Date(end).toISOString()))return null;
  const snapshotJson=JSON.stringify(batch),bytes=enc.encode(snapshotJson);if(bytes.length>8192)return null;const candidateDigest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');const final=clock();if(signal.aborted||!Number.isSafeInteger(final)||final<end||!policy(p,s,new Date(final).toISOString(),true)||localDay(now)!==localDay(new Date(final).toISOString()))return null;return Object.freeze({source:s,policyRevision:p.revision,expectedPriorDigest,snapshotJson,candidateDigest,observedAt:batch.observedAt});
  }catch{return null;}
 }
