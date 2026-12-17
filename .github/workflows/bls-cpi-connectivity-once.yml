@@ -1,0 +1,42 @@
+name: One-off BLS CPI public feed connectivity
+on:
+  push:
+    branches: ['validation-bls-cpi-connectivity-20261217']
+    paths: ['.github/workflows/bls-cpi-connectivity-once.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pcc-public-feed-smoke
+  cancel-in-progress: false
+jobs:
+  connectivity:
+    if: github.repository == 'AdityaSreevatsaK/PCC-Integrations' && github.ref == 'refs/heads/validation-bls-cpi-connectivity-20261217' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # reviewed existing main v7.0.1 pin
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # reviewed existing main v7.0.0 pin
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - name: Verify exact reviewed source and smoke inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict <<'SHA256'
+          3d00c447020326d379d45b2b23f1b8fbcd94617f6f27e141503c21951516a708  scripts/public-feed-diagnostics.mjs
+          1dd56e5ab0858e91fd1b92f7491a23e185c4fc515c0e69dfc5d96ae28cd7f1cd  scripts/public-feed-diagnostics.test.mjs
+          01e5a58bf43d91dabd881f540ef3cb2f39610129276adc182ffb5e1c8ce6ce4e  scripts/run-alternative-smoke.mjs
+          SHA256
+      - name: Changed endpoint boundary tests only
+        run: node --test scripts/public-feed-diagnostics.test.mjs
+      - name: Bounded keyless public connectivity only
+        shell: bash
+        run: |
+          set -euo pipefail
+          state=$(mktemp -d "${RUNNER_TEMP:?missing runner temp}/pcc-public-smoke.XXXXXX")
+          trap 'rm -rf -- "$state"' EXIT
+          env -i PATH="$PATH" HOME="$state" TMPDIR="$state" CI=true node scripts/run-alternative-smoke.mjs
