@@ -1,6 +1,8 @@
 name: Bounded public feed connectivity smoke
 on:
-  workflow_dispatch:
+  push:
+    branches: ['validation-public-feed-smoke-20261217']
+    paths: ['.github/workflows/public-feed-smoke.yml']
 permissions:
   contents: read
 concurrency:
@@ -8,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   connectivity:
-    if: github.repository == 'AdityaSreevatsaK/PCC-Integrations' && github.ref == 'refs/heads/master' && github.event.repository.private == false
+    if: github.repository == 'AdityaSreevatsaK/PCC-Integrations' && github.ref == 'refs/heads/validation-public-feed-smoke-20261217' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
