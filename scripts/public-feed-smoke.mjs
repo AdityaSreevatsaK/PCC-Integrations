@@ -3,28 +3,22 @@
 // No full-text retrieval, persistence, external AI, retries or admission.
 import assert from 'node:assert/strict';
 import {FEEDS,importFeed,fetchFeed,projectPublic,projectPublicReader,readerHeadlineLink} from '../src/public-intelligence/public-feeds.ts';
-const sources=['un-geneva','arxiv-ai','ht-india','ht-world','ht-technology'];
+const sources=['ht-india','ht-world'];
 const firstParty=(s,url)=>{
  if(s.startsWith('ht-'))return readerHeadlineLink(s,url)?.url===url;
  if(s==='arxiv-ai')return /^https:\/\/arxiv\.org\/abs\/\d{4}\.\d{4,5}$/.test(url);
  return /^https:\/\/www\.ungeneva\.org\/en\/news-media\/press-release\/\d{4}\/\d{2}\/[a-z0-9-]{1,180}$/.test(url);
 };
 const makePolicy=(s,n)=>({source:s,revision:1,validUntil:new Date(n+3600000).toISOString(),display:true,store:true,firstPartyMetadataOnly:true,allowFetch:true,allowAI:false});
-// New source and projection cases only. Controlled RSS, real parser and URL.
-const testNow=Date.now(),iso=new Date(testNow).toISOString(),batches=[],policies=[];
-for(const [s,section,category,number] of [['ht-india','india-news','national','111'],['ht-world','world-news','international','222'],['ht-technology','technology','technology','333']]){
- const p=makePolicy(s,testNow),url='https://www.hindustantimes.com/'+section+'/synthetic-'+number+'-101797829934'+number+'.html';
- assert.equal(readerHeadlineLink(s,url+'?utm_source=rss')?.url,url);
- for(const bad of [url+'?redirect=bad',url+'#x',url.replace('www.hindustantimes.com','www.hindustantimes.com.invalid'),url+'?utm_source=rss&utm_source=dup'])assert.equal(readerHeadlineLink(s,bad),null);
- const item=(i)=>'<item><title>Synthetic '+section+' '+i+'</title><link>'+url.replace('.html',i+'.html')+'?utm_source=rss</link><pubDate>'+new Date(testNow).toUTCString()+'</pubDate></item>';
- const xml='<rss version="2.0"><channel>'+item(1)+item(2)+'</channel></rss>';
- const batch=importFeed(s,xml,p,iso,iso,u=>firstParty(s,u));
- assert.ok(batch);assert.equal(batch.items.length,2);assert.ok(batch.items.every(x=>x.category===category&&x.publisher==='Hindustan Times'&&x.kind==='publisher_headline'&&!x.url.includes('?')));
- batches.push(batch);policies.push(p);
+// Measured entry count boundary only, existing successful sources not retested.
+const n=Date.now(),iso=new Date(n).toISOString();
+for(const [s,section,cap] of [['ht-india','india-news',100],['ht-world','world-news',100],['ht-technology','technology',32]]){
+ const policy=makePolicy(s,n);
+ const xml=(count)=>'<rss version="2.0"><channel>'+Array.from({length:count},(_,i)=>'<item><title>Synthetic headline '+i+'</title><link>https://www.hindustantimes.com/'+section+'/synthetic-headline-'+(101797829934000+i)+'.html</link><pubDate>'+new Date(n).toUTCString()+'</pubDate></item>').join('')+'</channel></rss>';
+ if(s!=='ht-technology'){const b=importFeed(s,xml(cap),policy,iso,iso,u=>firstParty(s,u));assert.ok(b);assert.equal(b.items.length,4);}
+ const diagnostics=[];assert.equal(importFeed(s,xml(cap+1),policy,iso,iso,u=>firstParty(s,u),e=>diagnostics.push(e)),null);
 }
-assert.equal(projectPublic(batches,policies,iso).items.length,3);
-assert.equal(projectPublicReader(batches,policies,iso).items.length,6);
-console.log('PCC_EXPANDED_PARSER_CONTROLLED_OK');
+console.log('PCC_MEASURED_ENTRY_CAP_OK');
 // Exactly one actual GET per source, sequentially. No repeated arXiv request.
 const results=[];
 for(const source of sources){

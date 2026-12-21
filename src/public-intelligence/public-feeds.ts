@@ -16,6 +16,8 @@ export type SourceBatch=Readonly<{policy:SourcePolicy;observedAt:string;items:re
 export const MAX_FEED_BYTES=128*1024, MAX_ITEMS=32;
 // NIST live RSS returned 40 entries; retain original caps for every other source.
 const MAX_NIST_ITEMS=48;
+// Measured HT India/world feeds contain 100 entries; byte/node/output caps remain unchanged.
+const MAX_HT_NEWS_ITEMS=100;
 const enc=new TextEncoder();
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const exact=(v:unknown,keys:readonly string[]):v is Record<string,unknown>=>object(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
@@ -83,7 +85,7 @@ export function importFeed(s:Source,raw:string,p:SourcePolicy,observedAt:string,
  let phase:Outcome='xml_structure';
  const finish=(outcome:Outcome,batch:SourceBatch|null=null)=>{observeFeed(observer,{stage:'parse',outcome,entries,invalidMetadata,provenanceDenied,eligible});return batch;};
  if(!source(s)||!policy(p,s,now)||!instant(observedAt)||observedAt>now)return finish('policy_denied');
- try{const root=xml(raw),atom=FEEDS[s].format==='atom';if(atom?(root.name!=='feed'||root.attrs.xmlns!=='http://www.w3.org/2005/Atom'):(root.name!=='rss'||root.attrs.version!=='2.0'))return finish('root_format');phase='channel_fields';const records=(atom?root:one(root,'channel')).children.filter(x=>local(x)===(atom?'entry':'item'));entries=records.length;if(entries>(s==='nist-it'?MAX_NIST_ITEMS:MAX_ITEMS))return finish('entry_cap');const items:PublicHeadline[]=[];
+ try{const root=xml(raw),atom=FEEDS[s].format==='atom';if(atom?(root.name!=='feed'||root.attrs.xmlns!=='http://www.w3.org/2005/Atom'):(root.name!=='rss'||root.attrs.version!=='2.0'))return finish('root_format');phase='channel_fields';const records=(atom?root:one(root,'channel')).children.filter(x=>local(x)===(atom?'entry':'item'));entries=records.length;if(entries>(s==='nist-it'?MAX_NIST_ITEMS:s==='ht-india'||s==='ht-world'?MAX_HT_NEWS_ITEMS:MAX_ITEMS))return finish('entry_cap');const items:PublicHeadline[]=[];
  for(const e of records){phase='item_fields';const title=leaf(e,'title'),url=leaf(e,atom?'id':'link'),date=dateFrom(leaf(e,atom?'published':'pubDate'),atom);const item=normalize(s,title,url,date,observedAt);if(!item){invalidMetadata++;continue;}phase='provenance_failure';if(!verifiedFirstParty(item.url)){provenanceDenied++;continue;}if(atom){const required=s==='arxiv-ai'?'cs.AI':'cs.SE';if(!e.children.some(x=>local(x)==='category'&&x.attrs.term===required)){invalidMetadata++;continue;}}const prior=items.find(x=>x.id===item.id);if(prior&&JSON.stringify(prior)!==JSON.stringify(item))return finish('duplicate_conflict');if(!prior){items.push(item);eligible=items.length;}}
  if(!items.length)return finish('no_eligible_items');return finish('accepted',{policy:{...p},observedAt,items:items.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id)).slice(0,4)});
  }catch{return finish(phase);}
