@@ -29,7 +29,7 @@ jobs:
           sha256sum --check --strict <<'SHA256'
           29a3cf268011b1492d70c030b721ce6f1cff9070f3edf57cf0ff012f4f3171d4  src/public-intelligence/public-feeds.ts
           cb07906bbcfc4a9d7197aad1b25c8f70cc7f2e7c529d716ec8a3a03792d857b2  src/public-intelligence/fixture-adapter.ts
-          c04245a746046f5f506c3aff8d737bb03616e69aec4f0592c455e5a6cc38bb7b  scripts/public-feed-smoke.mjs
+          b364124c14829310d8b23afa8f92e91f0b884b8974b1ae5b5531eaf5f0d63cee  scripts/public-feed-smoke.mjs
           SHA256
       - name: Bounded keyless actual metadata acquisition
         shell: bash
