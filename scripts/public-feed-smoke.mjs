@@ -1,26 +1,41 @@
-// Proposed read-only, opt-in CI smoke; review exact script and endpoints before running in CI.
-// No credentials, private inputs, feed content output, persistence, retry, or admission.
-import {FEEDS,MAX_FEED_BYTES} from '../src/public-intelligence/public-feeds.ts';
-import {setTimeout as delay} from 'node:timers/promises';
-const results=[];
-for(const [source,definition] of Object.entries(FEEDS)){
- if(source==='arxiv-se')await delay(3000);
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
- let response,reader,bytes=0;
- try{
-  response=await fetch(definition.url,{method:'GET',redirect:'error',credentials:'omit',cache:'no-store',headers:{Accept:'application/atom+xml, application/rss+xml, application/xml, text/xml'},signal:controller.signal});
-  const mime=response.headers.get('content-type')??'';
-  const typeOK=/^\s*(?:application\/(?:atom\+xml|rss\+xml|xml)|text\/xml)(?:\s*;|\s*$)/i.test(mime);
-  if(!response.ok||response.redirected||response.url!==definition.url||!typeOK||!response.body){results.push({source,status:response.status,outcome:'unexpected_response'});continue;}
-  const declared=response.headers.get('content-length');if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>MAX_FEED_BYTES)){results.push({source,status:response.status,outcome:'declared_size_exceeds_cap'});continue;}
-  reader=response.body.getReader();const decoder=new TextDecoder('utf-8',{fatal:true});let head='';
-  for(;;){const part=await reader.read();if(part.done)break;bytes+=part.value.length;if(bytes>MAX_FEED_BYTES){controller.abort();throw new Error('BYTE_CAP');}const text=decoder.decode(part.value,{stream:true});if(head.length<4096)head=(head+text).slice(0,4096);}
-  const end=decoder.decode();if(head.length<4096)head=(head+end).slice(0,4096);
-  // Envelope check only, not parsing, first-party rights clearance, or accepted content.
-  const envelope=definition.format==='atom'?/<feed(?:\s|>)/.test(head):/<rss(?:\s|>)/.test(head);
-  results.push({source,status:response.status,decodedBytes:bytes,outcome:envelope?'bounded_xml_envelope':'unexpected_xml_envelope'});
- }catch(e){const code=e?.cause?.code;const outcome=e?.message==='BYTE_CAP'?'decoded_size_exceeds_cap':controller.signal.aborted?'deadline_or_abort':code==='ENOTFOUND'||code==='EAI_AGAIN'?'dns_failure':'transport_or_decode_failure';results.push({source,outcome,decodedBytes:Math.min(bytes,MAX_FEED_BYTES)});}
- finally{clearTimeout(timer);if(reader){await reader.cancel().catch(()=>{});reader.releaseLock();}else if(response?.body){await response.body.cancel().catch(()=>{});}}
+// One bounded, credential-free validation of private RSS-reader acquisition.
+// Only counts, fixed diagnostics and publication/observation timestamps leave memory.
+// No full-text retrieval, persistence, external AI, retries or admission.
+import assert from 'node:assert/strict';
+import {FEEDS,importFeed,fetchFeed,projectPublic,projectPublicReader,readerHeadlineLink} from '../src/public-intelligence/public-feeds.ts';
+const sources=['un-geneva','arxiv-ai','ht-india','ht-world','ht-technology'];
+const firstParty=(s,url)=>{
+ if(s.startsWith('ht-'))return readerHeadlineLink(s,url)?.url===url;
+ if(s==='arxiv-ai')return /^https:\/\/arxiv\.org\/abs\/\d{4}\.\d{4,5}$/.test(url);
+ return /^https:\/\/www\.ungeneva\.org\/en\/news-media\/press-release\/\d{4}\/\d{2}\/[a-z0-9-]{1,180}$/.test(url);
+};
+const makePolicy=(s,n)=>({source:s,revision:1,validUntil:new Date(n+3600000).toISOString(),display:true,store:true,firstPartyMetadataOnly:true,allowFetch:true,allowAI:false});
+// New source and projection cases only. Controlled RSS, real parser and URL.
+const testNow=Date.now(),iso=new Date(testNow).toISOString(),batches=[],policies=[];
+for(const [s,section,category,number] of [['ht-india','india-news','national','111'],['ht-world','world-news','international','222'],['ht-technology','technology','technology','333']]){
+ const p=makePolicy(s,testNow),url='https://www.hindustantimes.com/'+section+'/synthetic-'+number+'-101797829934'+number+'.html';
+ assert.equal(readerHeadlineLink(s,url+'?utm_source=rss')?.url,url);
+ for(const bad of [url+'?redirect=bad',url+'#x',url.replace('www.hindustantimes.com','www.hindustantimes.com.invalid'),url+'?utm_source=rss&utm_source=dup'])assert.equal(readerHeadlineLink(s,bad),null);
+ const item=(i)=>'<item><title>Synthetic '+section+' '+i+'</title><link>'+url.replace('.html',i+'.html')+'?utm_source=rss</link><pubDate>'+new Date(testNow).toUTCString()+'</pubDate></item>';
+ const xml='<rss version="2.0"><channel>'+item(1)+item(2)+'</channel></rss>';
+ const batch=importFeed(s,xml,p,iso,iso,u=>firstParty(s,u));
+ assert.ok(batch);assert.equal(batch.items.length,2);assert.ok(batch.items.every(x=>x.category===category&&x.publisher==='Hindustan Times'&&x.kind==='publisher_headline'&&!x.url.includes('?')));
+ batches.push(batch);policies.push(p);
 }
-console.log(JSON.stringify({maxDecodedBytesPerSource:MAX_FEED_BYTES,requestCount:results.length,results,scope:'connectivity and XML envelope only; no content admitted'},null,2));
-if(results.some(x=>x.outcome!=='bounded_xml_envelope'))process.exitCode=1;
+assert.equal(projectPublic(batches,policies,iso).items.length,3);
+assert.equal(projectPublicReader(batches,policies,iso).items.length,6);
+console.log('PCC_EXPANDED_PARSER_CONTROLLED_OK');
+// Exactly one actual GET per source, sequentially. No repeated arXiv request.
+const results=[];
+for(const source of sources){
+ const start=Date.now(),policy=makePolicy(source,start),observedAt=new Date(start).toISOString();
+ const diagnostics=[];let httpStatus=null;
+ const batch=await fetchFeed(source,policy,observedAt,AbortSignal.timeout(8000),async(input,init)=>{
+  assert.equal(input,FEEDS[source].url);assert.equal(init.method,'GET');assert.equal(init.redirect,'error');assert.equal(init.credentials,'omit');assert.equal(new Headers(init.headers).has('Authorization'),false);assert.equal(new Headers(init.headers).has('Cookie'),false);
+  const r=await fetch(input,init);httpStatus=r.status;return r;
+ },url=>firstParty(source,url),event=>diagnostics.push(event));
+ const projected=batch?projectPublic([batch],[policy],new Date().toISOString()):null;
+ results.push({source,httpStatus,status:projected?.freshness??'unavailable',count:batch?.items.length??0,latestDate:batch?.items[0]?.date??null,observedAt:batch?.observedAt??null,diagnostics});
+}
+console.log('PCC_LIVE_READER_RESULTS '+JSON.stringify({requestCount:results.length,results}));
+if(results.some(r=>r.status==='unavailable'))process.exitCode=1;

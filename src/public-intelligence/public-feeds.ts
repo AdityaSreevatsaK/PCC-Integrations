@@ -5,9 +5,12 @@ export const FEEDS = Object.freeze({
  'arxiv-ai':{url:'https://export.arxiv.org/api/query?search_query=cat%3Acs.AI&sortBy=submittedDate&sortOrder=descending&max_results=4',publisher:'arXiv',terms:'https://info.arxiv.org/help/api/tou.html',kind:'research_preprint',format:'atom'},
  'arxiv-se':{url:'https://export.arxiv.org/api/query?search_query=cat%3Acs.SE&sortBy=submittedDate&sortOrder=descending&max_results=4',publisher:'arXiv',terms:'https://info.arxiv.org/help/api/tou.html',kind:'research_preprint',format:'atom'},
  'nist-it':{url:'https://www.nist.gov/news-events/information%20technology/rss.xml',publisher:'National Institute of Standards and Technology (NIST)',terms:'https://www.nist.gov/copyrights-disclaimers',kind:'official_release',format:'rss'},
+ 'ht-india':{url:'https://www.hindustantimes.com/feeds/rss/india-news/rssfeed.xml',publisher:'Hindustan Times',terms:'https://www.hindustantimes.com/rss',kind:'publisher_headline',format:'rss'},
+ 'ht-world':{url:'https://www.hindustantimes.com/feeds/rss/world-news/rssfeed.xml',publisher:'Hindustan Times',terms:'https://www.hindustantimes.com/rss',kind:'publisher_headline',format:'rss'},
+ 'ht-technology':{url:'https://www.hindustantimes.com/feeds/rss/technology/rssfeed.xml',publisher:'Hindustan Times',terms:'https://www.hindustantimes.com/rss',kind:'publisher_headline',format:'rss'},
 } as const);
 export type Source=keyof typeof FEEDS;
-export type PublicHeadline=Readonly<{id:string;source:Source;title:string;category:Category;date:string;dateKind:'published'|'first_submitted';publisher:string;url:string;kind:'official_release'|'research_preprint';observedAt:string}>;
+export type PublicHeadline=Readonly<{id:string;source:Source;title:string;category:Category;date:string;dateKind:'published'|'first_submitted';publisher:string;url:string;kind:'official_release'|'research_preprint'|'publisher_headline';observedAt:string}>;
 export type SourcePolicy=Readonly<{source:Source;revision:number;validUntil:string;display:true;store:true;firstPartyMetadataOnly:true;allowFetch:boolean;allowAI:false}>;
 export type SourceBatch=Readonly<{policy:SourcePolicy;observedAt:string;items:readonly PublicHeadline[]}>;
 export const MAX_FEED_BYTES=128*1024, MAX_ITEMS=32;
@@ -22,7 +25,20 @@ export const civil=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\
 const localDay=(t:string)=>new Date(Date.parse(t)+330*60000).toISOString().slice(0,10);
 const source=(v:unknown):v is Source=>typeof v==='string'&&Object.hasOwn(FEEDS,v);
 function policy(v:unknown,s:Source,now:string,fetch=false):v is SourcePolicy{return exact(v,['source','revision','validUntil','display','store','firstPartyMetadataOnly','allowFetch','allowAI'])&&v.source===s&&Number.isSafeInteger(v.revision)&&Number(v.revision)>0&&instant(v.validUntil)&&instant(now)&&v.validUntil>now&&v.display===true&&v.store===true&&v.firstPartyMetadataOnly===true&&typeof v.allowFetch==='boolean'&&(!fetch||v.allowFetch===true)&&v.allowAI===false;}
+// Publisher-supplied RSS headline links only, private individual newsreader use.
+export function readerHeadlineLink(s:Source,raw:string):{id:string;url:string}|null{
+ try{
+  const u=new URL(raw),section=s==='ht-india'?'india-news':s==='ht-world'?'world-news':s==='ht-technology'?'technology':null;
+  if(!section||u.origin!=='https://www.hindustantimes.com'||u.username||u.password||u.hash||u.port)return null;
+  const parts=u.pathname.split('/'),last=parts.at(-1);
+  if(parts[1]!==section||parts.length<3||parts.length>4||parts.slice(2,-1).some(x=>!/^[a-z0-9-]{1,60}$/.test(x)))return null;
+  const match=/^[a-z0-9][a-z0-9-]{0,240}-(\d{12,18})\.html$/.exec(last??'');if(!match)return null;
+  const seen=new Set<string>();let valid=true;u.searchParams.forEach((v,k)=>{if(!['utm_source','utm_medium','utm_campaign'].includes(k)||seen.has(k)||!/^[A-Za-z0-9_.-]{1,80}$/.test(v))valid=false;seen.add(k);});if(!valid)return null;
+  return {id:'ht:'+match[1],url:u.origin+u.pathname};
+ }catch{return null;}
+}
 function canonical(s:Source,raw:string):{id:string;url:string}|null{
+ if(s==='ht-india'||s==='ht-world'||s==='ht-technology')return readerHeadlineLink(s,raw);
  try{const u=new URL(raw);if(!['https:','http:'].includes(u.protocol)||u.username||u.password||u.port||u.hash)return null;
  if(s==='arxiv-ai'||s==='arxiv-se'){if(u.hostname!=='arxiv.org'||u.search)return null;const m=/^\/abs\/(\d{4}\.\d{4,5})(?:v\d+)?$/.exec(u.pathname);return m?{id:'arxiv:'+m[1],url:'https://arxiv.org/abs/'+m[1]}:null;}
  if(u.protocol!=='https:')return null;
@@ -32,7 +48,7 @@ function canonical(s:Source,raw:string):{id:string;url:string}|null{
  }catch{return null;}
 }
 // Editorial category is a deterministic heuristic, not political viewpoint classification.
-function classify(s:Source,title:string):Category {if(s==='arxiv-ai')return 'ai_ml';if(s==='arxiv-se')return 'technology';if(s==='un-geneva')return 'international';if(s==='nist-it')return /\b(?:artificial intelligence|machine learning|super intelligence|agentic ai|generative ai|ai)\b/i.test(title)?'ai_ml':'technology';const t=title.toLowerCase();if(/\b(?:trade|economy|economic|exports?|inflation|banking|investment|gdp)\b/.test(t))return 'economy';if(/\b(?:delimitation|parliament|election|diplomacy|bilateral|geopolitics|foreign affairs)\b/.test(t))return 'politics';if(/\b(?:artificial intelligence|machine learning)\b/.test(t))return 'ai_ml';if(/\b(?:software|digital|technology|cyber|telecom)\b/.test(t))return 'technology';return 'national';}
+function classify(s:Source,title:string):Category {if(s==='ht-india')return 'national';if(s==='ht-world')return 'international';if(s==='ht-technology')return 'technology';if(s==='arxiv-ai')return 'ai_ml';if(s==='arxiv-se')return 'technology';if(s==='un-geneva')return 'international';if(s==='nist-it')return /\b(?:artificial intelligence|machine learning|super intelligence|agentic ai|generative ai|ai)\b/i.test(title)?'ai_ml':'technology';const t=title.toLowerCase();if(/\b(?:trade|economy|economic|exports?|inflation|banking|investment|gdp)\b/.test(t))return 'economy';if(/\b(?:delimitation|parliament|election|diplomacy|bilateral|geopolitics|foreign affairs)\b/.test(t))return 'politics';if(/\b(?:artificial intelligence|machine learning)\b/.test(t))return 'ai_ml';if(/\b(?:software|digital|technology|cyber|telecom)\b/.test(t))return 'technology';return 'national';}
 function normalize(s:Source,title:unknown,url:unknown,date:unknown,observedAt:string):PublicHeadline|null{
  if(!plain(title,300)||!plain(url,512)||!civil(date)||date>localDay(observedAt))return null;
  const c=canonical(s,url);if(!c||(s==='nist-it'&&new URL(c.url).pathname.slice(18,25).replace('/','-')!==date.slice(0,7)))return null;return {...c,source:s,title,category:classify(s,title),date,dateKind:s.startsWith('arxiv')?'first_submitted':'published',publisher:FEEDS[s].publisher,kind:FEEDS[s].kind,observedAt};
@@ -86,17 +102,23 @@ export async function fetchFeed(s:Source,p:SourcePolicy,now:string,signal:AbortS
 export function importRecordedPublic(s:Source,rows:unknown,p:SourcePolicy,observedAt:string,now:string):SourceBatch|null{
  if(!source(s)||!policy(p,s,now)||!instant(observedAt)||observedAt>now||!Array.isArray(rows)||rows.length<1||rows.length>4)return null;const items:PublicHeadline[]=[];for(const r of rows){if(!exact(r,['title','url','date']))return null;const x=normalize(s,r.title,r.url,r.date,observedAt);if(!x||items.some(y=>y.id===x.id))return null;items.push(x);}return {policy:{...p},observedAt,items};
 }
-export function projectPublic(batches:readonly SourceBatch[],current:readonly SourcePolicy[],now:string,runFailed=false){
+function projectBounded(batches:readonly SourceBatch[],current:readonly SourcePolicy[],now:string,runFailed:boolean,maxSources:4|5,perCategory:1|3){
  const categories=Object.fromEntries(CATEGORIES.map(x=>[x,'unknown'])) as Record<Category,'partial'|'unknown'>;const items:PublicHeadline[]=[];let stale=false;let observedAt:string|null=null;
- if(!instant(now)||batches.length>4||current.length>4)return {items,categories,freshness:'unavailable' as const,observedAt};
+ if(!instant(now)||batches.length>maxSources||current.length>maxSources)return {items,categories,freshness:'unavailable' as const,observedAt};
  for(const b of batches){const s=b.policy.source,ps=current.filter(p=>p.source===s);if(!source(s)||ps.length!==1||batches.filter(x=>x.policy.source===s).length!==1||!policy(ps[0],s,now)||JSON.stringify(ps[0])!==JSON.stringify(b.policy)||!instant(b.observedAt)||b.observedAt>now||b.items.length>4)continue;const valid=b.items.map(x=>normalize(s,x.title,x.url,x.date,b.observedAt));if(valid.some((x,i)=>!x||JSON.stringify(x)!==JSON.stringify(b.items[i])))continue;for(const x of valid){if(!x||items.some(y=>y.id===x.id))continue;items.push(x);categories[x.category]='partial';if(x.date<localDay(new Date(Date.parse(now)-48*3600000).toISOString()))stale=true;}
  if(b.observedAt< (observedAt??'9999'))observedAt=b.observedAt;if(localDay(b.observedAt)!==localDay(now))stale=true;}
  // Preserve category coverage by selecting the newest item per category first.
- const sorted=items.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));const selected=CATEGORIES.flatMap(c=>{const x=sorted.find(i=>i.category===c);return x?[x]:[];});return {items:selected,categories,freshness:selected.length?(stale||runFailed?'stale' as const:'fresh' as const):'unavailable' as const,observedAt:selected.length?observedAt:null};
+ const sorted=items.sort((a,b)=>b.date.localeCompare(a.date)||a.id.localeCompare(b.id));const selected=CATEGORIES.flatMap(c=>{return sorted.filter(i=>i.category===c).slice(0,perCategory);});return {items:selected,categories,freshness:selected.length?(stale||runFailed?'stale' as const:'fresh' as const):'unavailable' as const,observedAt:selected.length?observedAt:null};
 }
+// Preserve the exact original independent V2 cardinality. Only the private
+// reconstructible reader uses broader five-source/three-per-category coverage.
+export function projectPublic(batches:readonly SourceBatch[],current:readonly SourcePolicy[],now:string,runFailed=false){return projectBounded(batches,current,now,runFailed,4,1);}
+export function projectPublicReader(batches:readonly SourceBatch[],current:readonly SourcePolicy[],now:string,runFailed=false){return projectBounded(batches,current,now,runFailed,5,3);}
 export type FestivalRow=Readonly<{id:string;title:string;date:string;region:'Bengaluru, Karnataka';kind:'observance'|'public_holiday';sources:readonly string[];confirmed:boolean}>;
 const CALENDAR_SOURCES=new Set(['https://www.gopuja.com/hindu-calendar-2027','https://www.drikpanchang.com/festivals/yugadi/yugadi-newyear-date.html?geoname-id=1277333&year=2027','https://ifxng3igsmvptlcs.public.blob.vercel-storage.com/doc/event/474f5044-9924-438b-b0d0-6dc1e1e4aaf5-NMWBeAvKollYkhm47B8nyd9Pf78LQ1.pdf','https://www.stutimandir.com/hindu-calendar-2027']);
-export function importFestivalCalendar(rows:unknown):readonly FestivalRow[]|null{if(!Array.isArray(rows)||rows.length<1||rows.length>64)return null;const out:FestivalRow[]=[];for(const r of rows){if(!exact(r,['id','title','date','kind','sources'])||!plain(r.id,80)||!/^[a-z0-9-]+$/.test(r.id)||!plain(r.title,100)||!civil(r.date)||!r.date.startsWith('2027-')||(r.kind!=='observance'&&r.kind!=='public_holiday')||!Array.isArray(r.sources)||r.sources.length<1||r.sources.length>3||!r.sources.every((s:unknown)=>typeof s==='string'&&CALENDAR_SOURCES.has(s))||new Set(r.sources).size!==r.sources.length||out.some(x=>x.id===r.id))return null;out.push({id:r.id,title:r.title,date:r.date,region:'Bengaluru, Karnataka',kind:r.kind,sources:[...r.sources],confirmed:false});}return out.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));}
+const MANUAL_UGADI_SOURCE='https://www.mypanchang.com/ugadi?locid=8388604&yr=2027';
+const UGADI_CORROBORATION='https://www.drikpanchang.com/festivals/yugadi/yugadi-newyear-date.html?geoname-id=1277333&year=2027';
+export function importFestivalCalendar(rows:unknown):readonly FestivalRow[]|null{if(!Array.isArray(rows)||rows.length<1||rows.length>64)return null;const out:FestivalRow[]=[];for(const r of rows){if(!exact(r,['id','title','date','kind','sources'])||!plain(r.id,80)||!/^[a-z0-9-]+$/.test(r.id)||!plain(r.title,100)||!civil(r.date)||!r.date.startsWith('2027-')||(r.kind!=='observance'&&r.kind!=='public_holiday')||!Array.isArray(r.sources)||r.sources.length<1||r.sources.length>3||!r.sources.every((s:unknown)=>typeof s==='string'&&(CALENDAR_SOURCES.has(s)||(s===MANUAL_UGADI_SOURCE&&r.id==='yugadi'&&r.title==='Yugadi (Kannada New Year)'&&r.date==='2027-04-07'&&r.kind==='observance'&&Array.isArray(r.sources)&&r.sources.length===2&&r.sources.includes(UGADI_CORROBORATION))))||new Set(r.sources).size!==r.sources.length||out.some(x=>x.id===r.id))return null;out.push({id:r.id,title:r.title,date:r.date,region:'Bengaluru, Karnataka',kind:r.kind,sources:[...r.sources],confirmed:false});}return out.sort((a,b)=>a.date.localeCompare(b.date)||a.id.localeCompare(b.id));}
 export const filterFestivalMonth=(rows:readonly FestivalRow[],month:string)=>/^2027-(0[1-9]|1[0-2])$/.test(month)?rows.filter(x=>x.date.startsWith(month+'-')):[];
 // Keyless fallback uses the actual selected metadata and category coverage; no generated claims.
 export function keylessBriefing(view:ReturnType<typeof projectPublic>):string[]{return view.items.map(x=>`${x.publisher} (${x.dateKind==='first_submitted'?'preprint submitted':'published'} ${x.date}): ${x.title}`);}
@@ -113,3 +135,24 @@ export async function preparePublicRefresh(s:Source,p:SourcePolicy,expectedPrior
  const snapshotJson=JSON.stringify(batch),bytes=enc.encode(snapshotJson);if(bytes.length>8192)return null;const candidateDigest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');const final=clock();if(signal.aborted||!Number.isSafeInteger(final)||final<end||!policy(p,s,new Date(final).toISOString(),true)||localDay(now)!==localDay(new Date(final).toISOString()))return null;return Object.freeze({source:s,policyRevision:p.revision,expectedPriorDigest,snapshotJson,candidateDigest,observedAt:batch.observedAt});
  }catch{return null;}
 }
+
+// Source-specific acquisition for the existing held V2 refresh. The host must
+// supply this capture from independent, current review; neither feed data nor
+// the primary cache can create it. This is not an authority issuer or receipt.
+export type ReviewedNistCapture=Readonly<{policy:SourcePolicy;reviewedAt:string;validUntil:string;rows:readonly Readonly<{title:string;url:string;date:string}>[]}>;
+export async function prepareReviewedNistRefresh(p:SourcePolicy,expectedPriorDigest:string|null,clock:()=>number,signal:AbortSignal,fetcher:typeof fetch,firstParty:(url:string)=>boolean,review:unknown,observer?:FeedObserver):Promise<RefreshCandidate|null>{try{
+ const capture=structuredClone(review),pinned=structuredClone(p);
+ if(!exact(capture,['policy','reviewedAt','validUntil','rows'])||!instant(capture.reviewedAt)||!instant(capture.validUntil)||capture.reviewedAt>=capture.validUntil)return null;
+ const reviewedAt=capture.reviewedAt,validUntil=capture.validUntil;
+ let last=-1;const current=()=>{const n=clock();if(signal.aborted||!Number.isSafeInteger(n)||n<0||n<last||n>=Date.parse(validUntil))throw Error('UNAVAILABLE');last=n;return n;};
+ const start=current(),now=new Date(start).toISOString();
+ const reviewedPolicy=capture.policy;
+ if(!policy(pinned,'nist-it',now,true)||!policy(reviewedPolicy,'nist-it',now,true)||Object.keys(pinned).some(k=>reviewedPolicy[k as keyof SourcePolicy]!==pinned[k as keyof SourcePolicy])||reviewedAt>now||validUntil>pinned.validUntil)return null;
+ const approved=importRecordedPublic('nist-it',capture.rows,pinned,reviewedAt,now);if(!approved)return null;
+ const byUrl=new Map(approved.items.map(x=>[x.url,x]));
+ const candidate=await preparePublicRefresh('nist-it',pinned,expectedPriorDigest,current,signal,fetcher,url=>byUrl.has(url)&&firstParty(url),observer);
+ if(!candidate)return null;
+ const batch=JSON.parse(candidate.snapshotJson) as SourceBatch;
+ if(batch.items.some(x=>{const approved=byUrl.get(x.url);return !approved||approved.id!==x.id||approved.title!==x.title||approved.date!==x.date||!firstParty(x.url);}))return null;
+ current();return candidate;
+ }catch{return null;}}
