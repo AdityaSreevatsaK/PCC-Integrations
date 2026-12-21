@@ -8,7 +8,7 @@ assert.equal(readerRank(h('ht-technology','Best phones under ₹20000')),-4);
 assert.equal(readerRank(h('ht-world','Diplomatic treaty talks')),2);
 assert.equal(readerCategory(h('ht-business','OpenAI launches agent','economy')),'ai_ml');
 assert.equal(readerCategory(h('ht-technology','Best phones with AI assistants')),'technology');
-const xml=(section,titles)=>'<rss version="2.0"><channel>'+titles.map((title,i)=>'<item><title>'+title+'</title><link>https://www.hindustantimes.com/'+section+'/synthetic-headline-'+(101797829934000+i)+'.html</link><pubDate>'+new Date(n).toUTCString()+'</pubDate></item>').join('')+'</channel></rss>';
+const xml=(section,titles)=>'<rss version="2.0"><channel>'+titles.map((title,i)=>'<item><title>'+title+'</title><link>https://www.hindustantimes.com/'+section+'/synthetic-headline-'+(101797829934000+100*['technology','politics','business','india-news'].indexOf(section)+i)+'.html</link><pubDate>'+new Date(n).toUTCString()+'</pubDate></item>').join('')+'</channel></rss>';
 const entries=[];
 for(const [s,section,titles] of [['ht-technology','technology',['Best phones under Rs 20000','Celebrity viral video','Cybersecurity software patch','OpenAI launches new AI models','Cloud computing infrastructure']],['ht-politics','politics',['Parliament passes bill','Election timetable']],['ht-business','business',['Central bank revises rates','OpenAI announces AI agents']]]){
  const b=importFeed(s,xml(section,titles),policy(s),iso,iso,u=>readerHeadlineLink(s,u)?.url===u);assert.ok(b);entries.push(b);
@@ -19,6 +19,12 @@ for(const c of ['technology','ai_ml','politics','economy'])assert.equal(v.catego
 assert.ok(v.items.some(x=>x.source==='ht-business'&&x.category==='ai_ml'));
 const url='https://www.drikpanchang.com/kannada/calendar/kannada-calendar.html?geoname-id=1277333&year=2027',row={id:'rama-navami',title:'Shri Rama Navami',date:'2027-04-15',kind:'observance',sources:[url]};
 assert.ok(importFestivalCalendar([row]));assert.equal(importFestivalCalendar([{...row,date:'2027-04-16'}]),null);
+const shared=xml('india-news',['Parliament passes bill']);
+const samePolitics=importFeed('ht-politics',shared,policy('ht-politics'),iso,iso,u=>readerHeadlineLink('ht-politics',u)?.url===u);
+const sameIndia=importFeed('ht-india',shared,policy('ht-india'),iso,iso,u=>readerHeadlineLink('ht-india',u)?.url===u);
+assert.ok(samePolitics&&sameIndia);
+const dedup=projectPublicReader([sameIndia,samePolitics],[sameIndia.policy,samePolitics.policy],iso);
+assert.equal(dedup.items.length,1);assert.equal(dedup.items[0].category,'politics');
 console.log('PCC_QUALITY_CONTROLLED_OK');
 const results=[];
 for(const s of ['ht-politics','ht-business']){
