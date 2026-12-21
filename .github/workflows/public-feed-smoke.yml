@@ -27,9 +27,9 @@ jobs:
         run: |
           set -euo pipefail
           sha256sum --check --strict <<'SHA256'
-          f36e13c493de65288ae58fbbb922ea42b21ce7bcc542d0acd852b94e510d7d00  src/public-intelligence/public-feeds.ts
+          29a3cf268011b1492d70c030b721ce6f1cff9070f3edf57cf0ff012f4f3171d4  src/public-intelligence/public-feeds.ts
           cb07906bbcfc4a9d7197aad1b25c8f70cc7f2e7c529d716ec8a3a03792d857b2  src/public-intelligence/fixture-adapter.ts
-          08838739162406b540f009d0c2ac64979d66966b7e0d33bfabbce245ddf3e4d5  scripts/public-feed-smoke.mjs
+          6bf595f3a1d78961b009de3f0d1c36ba6c6a9ec4b89910296aee9a529b1936be  scripts/public-feed-smoke.mjs
           SHA256
       - name: Bounded keyless actual metadata acquisition
         shell: bash

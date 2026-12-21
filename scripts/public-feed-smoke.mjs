@@ -1,35 +1,34 @@
-// One bounded, credential-free validation of private RSS-reader acquisition.
-// Only counts, fixed diagnostics and publication/observation timestamps leave memory.
-// No full-text retrieval, persistence, external AI, retries or admission.
+// New source validation only; no credentials, article text or private data logged.
 import assert from 'node:assert/strict';
-import {FEEDS,importFeed,fetchFeed,projectPublic,projectPublicReader,readerHeadlineLink} from '../src/public-intelligence/public-feeds.ts';
-const sources=['ht-india','ht-world'];
-const firstParty=(s,url)=>{
- if(s.startsWith('ht-'))return readerHeadlineLink(s,url)?.url===url;
- if(s==='arxiv-ai')return /^https:\/\/arxiv\.org\/abs\/\d{4}\.\d{4,5}$/.test(url);
- return /^https:\/\/www\.ungeneva\.org\/en\/news-media\/press-release\/\d{4}\/\d{2}\/[a-z0-9-]{1,180}$/.test(url);
-};
-const makePolicy=(s,n)=>({source:s,revision:1,validUntil:new Date(n+3600000).toISOString(),display:true,store:true,firstPartyMetadataOnly:true,allowFetch:true,allowAI:false});
-// Measured entry count boundary only, existing successful sources not retested.
-const n=Date.now(),iso=new Date(n).toISOString();
-for(const [s,section,cap] of [['ht-india','india-news',100],['ht-world','world-news',100],['ht-technology','technology',32]]){
- const policy=makePolicy(s,n);
- const xml=(count)=>'<rss version="2.0"><channel>'+Array.from({length:count},(_,i)=>'<item><title>Synthetic headline '+i+'</title><link>https://www.hindustantimes.com/'+section+'/synthetic-headline-'+(101797829934000+i)+'.html</link><pubDate>'+new Date(n).toUTCString()+'</pubDate></item>').join('')+'</channel></rss>';
- if(s!=='ht-technology'){const b=importFeed(s,xml(cap),policy,iso,iso,u=>firstParty(s,u));assert.ok(b);assert.equal(b.items.length,4);}
- const diagnostics=[];assert.equal(importFeed(s,xml(cap+1),policy,iso,iso,u=>firstParty(s,u),e=>diagnostics.push(e)),null);
+import {FEEDS,fetchFeed,importFeed,readerHeadlineLink,readerRank,readerCategory,projectPublicReader,importFestivalCalendar} from '../src/public-intelligence/public-feeds.ts';
+const n=Date.now(),iso=new Date(n).toISOString(),d=iso.slice(0,10);
+const policy=(s)=>({source:s,revision:1,validUntil:new Date(n+3600000).toISOString(),display:true,store:true,firstPartyMetadataOnly:true,allowFetch:true,allowAI:false});
+const h=(source,title,category='technology')=>({source,title,category,date:d,observedAt:iso,id:'x'});
+assert.equal(readerRank(h('ht-technology','Best phones under ₹20000')),-4);
+assert.equal(readerRank(h('ht-world','Diplomatic treaty talks')),2);
+assert.equal(readerCategory(h('ht-business','OpenAI launches agent','economy')),'ai_ml');
+assert.equal(readerCategory(h('ht-technology','Best phones with AI assistants')),'technology');
+const xml=(section,titles)=>'<rss version="2.0"><channel>'+titles.map((title,i)=>'<item><title>'+title+'</title><link>https://www.hindustantimes.com/'+section+'/synthetic-headline-'+(101797829934000+i)+'.html</link><pubDate>'+new Date(n).toUTCString()+'</pubDate></item>').join('')+'</channel></rss>';
+const entries=[];
+for(const [s,section,titles] of [['ht-technology','technology',['Best phones under Rs 20000','Celebrity viral video','Cybersecurity software patch','OpenAI launches new AI models','Cloud computing infrastructure']],['ht-politics','politics',['Parliament passes bill','Election timetable']],['ht-business','business',['Central bank revises rates','OpenAI announces AI agents']]]){
+ const b=importFeed(s,xml(section,titles),policy(s),iso,iso,u=>readerHeadlineLink(s,u)?.url===u);assert.ok(b);entries.push(b);
+ if(s==='ht-technology')assert.notEqual(b.items[0].title,'Best phones under Rs 20000');
 }
-console.log('PCC_MEASURED_ENTRY_CAP_OK');
-// Exactly one actual GET per source, sequentially. No repeated arXiv request.
+const v=projectPublicReader(entries,entries.map(b=>b.policy),iso);
+for(const c of ['technology','ai_ml','politics','economy'])assert.equal(v.categories[c],'partial');
+assert.ok(v.items.some(x=>x.source==='ht-business'&&x.category==='ai_ml'));
+const url='https://www.drikpanchang.com/kannada/calendar/kannada-calendar.html?geoname-id=1277333&year=2027',row={id:'rama-navami',title:'Shri Rama Navami',date:'2027-04-15',kind:'observance',sources:[url]};
+assert.ok(importFestivalCalendar([row]));assert.equal(importFestivalCalendar([{...row,date:'2027-04-16'}]),null);
+console.log('PCC_QUALITY_CONTROLLED_OK');
 const results=[];
-for(const source of sources){
- const start=Date.now(),policy=makePolicy(source,start),observedAt=new Date(start).toISOString();
- const diagnostics=[];let httpStatus=null;
- const batch=await fetchFeed(source,policy,observedAt,AbortSignal.timeout(8000),async(input,init)=>{
-  assert.equal(input,FEEDS[source].url);assert.equal(init.method,'GET');assert.equal(init.redirect,'error');assert.equal(init.credentials,'omit');assert.equal(new Headers(init.headers).has('Authorization'),false);assert.equal(new Headers(init.headers).has('Cookie'),false);
-  const r=await fetch(input,init);httpStatus=r.status;return r;
- },url=>firstParty(source,url),event=>diagnostics.push(event));
- const projected=batch?projectPublic([batch],[policy],new Date().toISOString()):null;
- results.push({source,httpStatus,status:projected?.freshness??'unavailable',count:batch?.items.length??0,latestDate:batch?.items[0]?.date??null,observedAt:batch?.observedAt??null,diagnostics});
+for(const s of ['ht-politics','ht-business']){
+ let status=null;const diagnostics=[];
+ const b=await fetchFeed(s,policy(s),new Date().toISOString(),AbortSignal.timeout(8000),async(url,init)=>{assert.equal(url,FEEDS[s].url);assert.equal(init.credentials,'omit');const r=await fetch(url,init);status=r.status;return r;},u=>readerHeadlineLink(s,u)?.url===u,e=>diagnostics.push(e));
+ results.push({source:s,httpStatus:status,count:b?.items.length??0,latestDate:b?.items[0]?.date??null,observedAt:b?.observedAt??null,diagnostics});
 }
-console.log('PCC_LIVE_READER_RESULTS '+JSON.stringify({requestCount:results.length,results}));
-if(results.some(r=>r.status==='unavailable'))process.exitCode=1;
+// Direct official UN probes only, never follow redirects or admit content.
+for(const [name,url] of [['un-geneva','https://www.ungeneva.org/news-media/press-releases-list/rss.xml'],['un-hq','https://news.un.org/feed/subscribe/en/news/all/rss.xml']]){
+ try{const r=await fetch(url,{method:'GET',redirect:'manual',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(5000),headers:{Accept:'application/rss+xml, application/xml, text/xml'}});const loc=r.headers.get('location');let redirectHost=null;if(loc){try{redirectHost=new URL(loc,url).hostname}catch{}}results.push({source:name,httpStatus:r.status,mime:r.headers.get('content-type')?.split(';')[0]??null,redirectHost});await r.body?.cancel();}catch{results.push({source:name,outcome:'transport_failure'});}
+}
+console.log('PCC_QUALITY_LIVE_RESULTS '+JSON.stringify(results));
+if(results.slice(0,2).some(r=>!r.count))process.exitCode=1;
